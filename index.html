@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#111827">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Vote Assistant</title>
+<link rel="manifest" href="manifest.json">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f4f6;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",sans-serif}
+main{max-width:680px;margin:auto;padding:28px 16px 40px}.hero{text-align:center;padding:12px 0 20px}
+.hero .icon{font-size:44px}.hero h1{margin:6px 0;font-size:28px}.hero p{margin:0;color:#6b7280}
+.card{background:white;border-radius:20px;padding:17px;margin:12px 0;box-shadow:0 2px 12px #0000000d}
+.row{display:flex;align-items:center;justify-content:space-between;gap:12px}.name{font-weight:700;font-size:17px}.status{font-size:13px;color:#6b7280;margin-top:4px}
+.timer{font-variant-numeric:tabular-nums;font-weight:700;font-size:20px;margin:12px 0}
+button{border:0;border-radius:13px;padding:12px 15px;font-size:15px;font-weight:650;background:#111827;color:white}
+button.secondary{background:#e5e7eb;color:#111827}.available{color:#16803c}.warning{color:#b45309}
+.progress{height:7px;background:#e5e7eb;border-radius:99px;overflow:hidden;margin:12px 0}.bar{height:100%;background:#111827;width:0}
+.small{font-size:12px;color:#6b7280;line-height:1.45}
+.captcha{border:2px solid #f59e0b}.captcha h2{margin:0 0 8px;font-size:18px}
+.actions{display:flex;flex-wrap:wrap;gap:8px}.log{font-size:12px;color:#6b7280;max-height:140px;overflow:auto}
+input{width:100%;padding:11px;border:1px solid #d1d5db;border-radius:10px;font-size:15px;margin-top:6px}
+</style>
+</head>
+<body>
+<main>
+<section class="hero">
+<div class="icon">🗳️</div>
+<h1>Vote Assistant</h1>
+<p>Suivi des votes et rappels CAPTCHA</p>
+</section>
+
+<div id="servers"></div>
+
+<section class="card captcha" id="captchaCard">
+<h2>⚠️ CAPTCHA</h2>
+<div id="captchaText" class="status">Aucun CAPTCHA en attente.</div>
+<div class="actions" style="margin-top:12px">
+<button onclick="captchaStart()">CAPTCHA détecté</button>
+<button class="secondary" onclick="captchaStop()">✓ Terminé</button>
+</div>
+<p class="small" style="margin-top:10px">Le CAPTCHA doit être résolu manuellement.</p>
+</section>
+
+<section class="card">
+<div class="row"><strong>Notifications</strong><span id="notifStatus" class="status">Non activées</span></div>
+<div class="actions" style="margin-top:12px">
+<button onclick="requestNotifications()">Activer les notifications</button>
+</div>
+<p class="small" style="margin-top:10px">Sur iPhone, les notifications Web nécessitent une version hébergée en HTTPS et, pour l'expérience PWA complète, l'ajout à l'écran d'accueil.</p>
+</section>
+
+<section class="card">
+<strong>Journal</strong>
+<div id="log" class="log" style="margin-top:10px"></div>
+</section>
+</main>
+
+<script>
+const SERVERS=[
+ {id:"serveur-prive",name:"Serveur-Privé",cooldown:90*60,url:"https://pvp-warcraft.net/"},
+ {id:"serveur-minecraft",name:"Serveur-Minecraft",cooldown:3*60*60,url:"https://pvp-warcraft.net/"},
+ {id:"top-serveurs",name:"Top-Serveurs",cooldown:90*60,url:"https://pvp-warcraft.net/"}
+];
+
+const key="voteAssistantStateV1";
+let state=JSON.parse(localStorage.getItem(key)||'{"votes":{},"captcha":false}');
+let lastCaptchaNotify=0;
+
+function save(){localStorage.setItem(key,JSON.stringify(state))}
+function log(s){let d=new Date().toLocaleTimeString();document.querySelector("#log").innerHTML=`<div>[${d}] ${s}</div>`+document.querySelector("#log").innerHTML}
+function fmt(sec){sec=Math.max(0,Math.floor(sec));let h=Math.floor(sec/3600),m=Math.floor(sec%3600/60),s=sec%60;return `${String(h).padStart(2,"0")}:${String(m).padStart(2,"0")}:${String(s).padStart(2,"0")}`}
+function render(){
+ const box=document.querySelector("#servers"); box.innerHTML="";
+ const now=Date.now();
+ for(const s of SERVERS){
+  const last=state.votes[s.id]||0, remain=last?Math.max(0,s.cooldown-(now-last)/1000):0;
+  const available=remain<=0;
+  const pct=available?100:Math.min(100,((s.cooldown-remain)/s.cooldown)*100);
+  const el=document.createElement("section");el.className="card";
+  el.innerHTML=`<div class="row"><div><div class="name">${s.name}</div>
+  <div class="status ${available?"available":""}">${available?"✓ Disponible":"En attente"}</div></div>
+  <div style="font-size:24px">${available?"🟢":"⏱️"}</div></div>
+  <div class="timer">${available?"PRÊT":fmt(remain)}</div>
+  <div class="progress"><div class="bar" style="width:${pct}%"></div></div>
+  <div class="actions">
+   ${available?`<button onclick="openVote('${s.id}')">Ouvrir le vote</button>`:""}
+   <button class="secondary" onclick="markVote('${s.id}')">J'ai voté</button>
+  </div>`;
+  box.appendChild(el);
+ }
+ document.querySelector("#captchaText").textContent=state.captcha?"CAPTCHA en attente — résous-le manuellement.":"Aucun CAPTCHA en attente.";
+ document.querySelector("#captchaCard").style.borderColor=state.captcha?"#f59e0b":"#e5e7eb";
+}
+function openVote(id){const s=SERVERS.find(x=>x.id===id);window.open(s.url,"_blank");log(`Page de vote ouverte : ${s.name}`)}
+function markVote(id){const s=SERVERS.find(x=>x.id===id);state.votes[id]=Date.now();save();log(`Vote enregistré manuellement : ${s.name}`);render()}
+function captchaStart(){
+ state.captcha=true;save();log("CAPTCHA signalé.");
+ notify("⚠️ CAPTCHA requis","Résous le CAPTCHA pour continuer.");
+ lastCaptchaNotify=Date.now();render()
+}
+function captchaStop(){state.captcha=false;save();log("CAPTCHA terminé.");render()}
+async function requestNotifications(){
+ if(!("Notification" in window)){alert("Les notifications ne sont pas disponibles dans ce navigateur.");return}
+ const p=await Notification.requestPermission();
+ document.querySelector("#notifStatus").textContent=p==="granted"?"Activées":`Statut : ${p}`;
+ if(p==="granted")notify("Vote Assistant","Notifications activées.");
+}
+function notify(title,body){
+ if(Notification.permission==="granted")new Notification(title,{body});
+}
+setInterval(()=>{
+ render();
+ if(state.captcha && Date.now()-lastCaptchaNotify>=30000){
+  notify("⚠️ CAPTCHA toujours requis","Résous le CAPTCHA pour continuer.");
+  lastCaptchaNotify=Date.now();
+ }
+},1000);
+render();
+</script>
+</body>
+</html>
